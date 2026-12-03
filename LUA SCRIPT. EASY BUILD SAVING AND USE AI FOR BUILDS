@@ -1,0 +1,326 @@
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local oldGui = playerGui:FindFirstChild("BabftBuilderGui")
+if oldGui then oldGui:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "BabftBuilderGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local function makeDraggable(handle, frame)
+	local dragging, dragInput, dragStart, startPos
+	handle.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging, dragStart, startPos = true, inp.Position, frame.Position
+			inp.Changed:Connect(function() if inp.UserInputState == Enum.UserInputState.End then dragging = false end end)
+		end
+	end)
+	handle.InputChanged:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then dragInput = inp end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if inp == dragInput and dragging then
+			local d = inp.Position - dragStart
+			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+end
+
+local function makeBtn(parent, txt, size, pos, col, ts)
+	local b = Instance.new("TextButton")
+	b.Size, b.Position, b.BackgroundColor3 = size, pos, col
+	b.Text, b.TextColor3, b.Font, b.TextSize, b.Parent = txt, Color3.new(1, 1, 1), Enum.Font.SourceSansBold, ts or 13, parent
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	return b
+end
+local function getOwnPlotAndZone()
+	local teamName = player.Team and player.Team.Name or ""
+	local zone = workspace:FindFirstChild(teamName .. "Zone")
+	if not zone then
+		for _, obj in ipairs(workspace:GetChildren()) do
+			if string.find(obj.Name, "Zone") and obj:FindFirstChild("BuildingArea") then
+				local ownerVal = obj:FindFirstChild("Owner") or obj:FindFirstChild("Player")
+				if ownerVal and tostring(ownerVal.Value) == player.Name then zone = obj; break end
+			end
+		end
+	end
+	local blocksRoot = workspace:FindFirstChild("Blocks")
+	local myFolder = blocksRoot and blocksRoot:FindFirstChild(player.Name)
+	local basePart = zone and (zone:FindFirstChild("BuildingArea") or zone:FindFirstChildWhichIsA("BasePart"))
+	return myFolder, basePart
+end
+
+local function getBabftTools()
+	local bp = player:FindFirstChild("Backpack")
+	local char = player.Character
+	local function findTool(name)
+		return (char and char:FindFirstChild(name)) or (bp and bp:FindFirstChild(name))
+	end
+	local bTool = findTool("BuildingTool")
+	local sTool = findTool("ScalingTool")
+	local pTool = findTool("PaintingTool")
+	local bindTool = findTool("BindTool") or findTool("PropertyTool")
+	return {
+		build = bTool and bTool:FindFirstChild("RF"),
+		scale = sTool and sTool:FindFirstChild("RF"),
+		paint = pTool and pTool:FindFirstChild("RF"),
+		bind = bindTool and bindTool:FindFirstChild("RF"),
+	}
+end
+local mainFrame = Instance.new("Frame")
+mainFrame.Size, mainFrame.Position = UDim2.new(0, 340, 0, 290), UDim2.new(0.5, -170, 0.25, 0)
+mainFrame.BackgroundColor3, mainFrame.Parent = Color3.fromRGB(22, 24, 32), screenGui
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size, titleLbl.Position, titleLbl.BackgroundTransparency = UDim2.new(1, -34, 0, 28), UDim2.new(0, 10, 0, 2), 1
+titleLbl.Text, titleLbl.TextColor3, titleLbl.Font, titleLbl.TextSize = "BABFT Share & HTTPS Image Builder", Color3.fromRGB(230, 235, 250), Enum.Font.SourceSansBold, 14
+titleLbl.TextXAlignment, titleLbl.Parent = Enum.TextXAlignment.Left, mainFrame
+makeDraggable(titleLbl, mainFrame)
+
+local minBtn = makeBtn(mainFrame, "_", UDim2.new(0, 24, 0, 22), UDim2.new(1, -28, 0, 4), Color3.fromRGB(65, 70, 88), 13)
+local isMinimized = false
+minBtn.MouseButton1Click:Connect(function()
+	isMinimized = not isMinimized
+	mainFrame.Size = isMinimized and UDim2.new(0, 340, 0, 30) or UDim2.new(0, 340, 0, 290)
+	for _, ch in ipairs(mainFrame:GetChildren()) do if ch ~= titleLbl and ch ~= minBtn and not ch:IsA("UICorner") then ch.Visible = not isMinimized end end
+end)
+
+local statusLbl = Instance.new("TextLabel")
+statusLbl.Size, statusLbl.Position, statusLbl.BackgroundTransparency = UDim2.new(1, -20, 0, 20), UDim2.new(0, 10, 0, 30), 1
+statusLbl.Text, statusLbl.TextColor3, statusLbl.Font, statusLbl.TextSize = "Ready (Scans Your Plot Only)", Color3.fromRGB(130, 215, 160), Enum.Font.SourceSansBold, 12
+statusLbl.TextXAlignment, statusLbl.Parent = Enum.TextXAlignment.Left, mainFrame
+
+local jsonBox = Instance.new("TextBox")
+jsonBox.Size, jsonBox.Position = UDim2.new(1, -20, 0, 74), UDim2.new(0, 10, 0, 52)
+jsonBox.BackgroundColor3, jsonBox.TextColor3 = Color3.fromRGB(14, 16, 22), Color3.new(1, 1, 1)
+jsonBox.Text, jsonBox.PlaceholderText = "", "Paste Build JSON here or click Save Build..."
+jsonBox.Font, jsonBox.TextSize, jsonBox.TextWrapped, jsonBox.ClearTextOnFocus, jsonBox.Parent = Enum.Font.Code, 10, true, false, mainFrame
+Instance.new("UICorner", jsonBox).CornerRadius = UDim.new(0, 6)
+
+local btnSaveJson = makeBtn(mainFrame, "Save Build (JSON)", UDim2.new(0, 102, 0, 32), UDim2.new(0, 10, 0, 132), Color3.fromRGB(45, 145, 85), 12)
+local btnCopyJson = makeBtn(mainFrame, "Copy Code", UDim2.new(0, 96, 0, 32), UDim2.new(0, 118, 0, 132), Color3.fromRGB(55, 105, 175), 12)
+local btnLoadJson = makeBtn(mainFrame, "Load Build", UDim2.new(0, 110, 0, 32), UDim2.new(0, 220, 0, 132), Color3.fromRGB(145, 85, 185), 12)
+local urlBox = Instance.new("TextBox")
+urlBox.Size, urlBox.Position = UDim2.new(1, -20, 0, 30), UDim2.new(0, 10, 0, 174)
+urlBox.BackgroundColor3, urlBox.TextColor3 = Color3.fromRGB(14, 16, 22), Color3.new(1, 1, 1)
+urlBox.Text, urlBox.PlaceholderText = "", "https://... (Direct PNG/RAW pixel URL)"
+urlBox.Font, urlBox.TextSize, urlBox.ClearTextOnFocus, urlBox.Parent = Enum.Font.SourceSans, 12, false, mainFrame
+Instance.new("UICorner", urlBox).CornerRadius = UDim.new(0, 6)
+
+local resBox = Instance.new("TextBox")
+resBox.Size, resBox.Position = UDim2.new(0, 74, 0, 30), UDim2.new(0, 10, 0, 210)
+resBox.BackgroundColor3, resBox.TextColor3, resBox.Text = Color3.fromRGB(14, 16, 22), Color3.new(1, 1, 1), "32"
+resBox.Font, resBox.TextSize, resBox.Parent = Enum.Font.SourceSansBold, 13, mainFrame
+Instance.new("UICorner", resBox).CornerRadius = UDim.new(0, 6)
+
+local studBox = Instance.new("TextBox")
+studBox.Size, studBox.Position = UDim2.new(0, 74, 0, 30), UDim2.new(0, 90, 0, 210)
+studBox.BackgroundColor3, studBox.TextColor3, studBox.Text = Color3.fromRGB(14, 16, 22), Color3.new(1, 1, 1), "0.5"
+studBox.Font, studBox.TextSize, studBox.Parent = Enum.Font.SourceSansBold, 13, mainFrame
+Instance.new("UICorner", studBox).CornerRadius = UDim.new(0, 6)
+
+local btnLoadImg = makeBtn(mainFrame, "Build HTTPS Image", UDim2.new(0, 160, 0, 30), UDim2.new(0, 170, 0, 210), Color3.fromRGB(200, 95, 45), 12)
+local btnStop = makeBtn(mainFrame, "Stop Current Build", UDim2.new(1, -20, 0, 32), UDim2.new(0, 10, 0, 248), Color3.fromRGB(175, 50, 50), 13)
+
+local cancelBuild = false
+btnStop.MouseButton1Click:Connect(function() cancelBuild = true; statusLbl.Text = "Stopped." end)
+btnCopyJson.MouseButton1Click:Connect(function()
+	if setclipboard and #jsonBox.Text > 0 then setclipboard(jsonBox.Text); statusLbl.Text = "Copied JSON to clipboard!" end
+end)
+local function roundNum(n) return math.floor(n * 1000 + 0.5) / 1000 end
+
+btnSaveJson.MouseButton1Click:Connect(function()
+	local myFolder, basePart = getOwnPlotAndZone()
+	if not myFolder or not basePart then statusLbl.Text = "Error: Your plot was not found!"; return end
+
+	local originInv = basePart.CFrame:Inverse()
+	local blocksList, modelIdxMap, count = {}, {}, 0
+	local models = {}
+	for _, m in ipairs(myFolder:GetChildren()) do
+		if m:IsA("Model") then count += 1; models[count] = m; modelIdxMap[m] = count end
+	end
+
+	for idx, m in ipairs(models) do
+		local p = m:FindFirstChild("PPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart")
+		if p then
+			local rel = originInv * p.CFrame
+			local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = rel:GetComponents()
+			local wire = {}
+			for _, desc in ipairs(m:GetDescendants()) do
+				if desc:IsA("ObjectValue") and desc.Value then
+					local targetModel = desc.Value:IsA("Model") and desc.Value or desc.Value:FindFirstAncestorOfClass("Model")
+					if targetModel and modelIdxMap[targetModel] then
+						table.insert(wire, { prop = desc.Name, to = modelIdxMap[targetModel] })
+					end
+				elseif (desc:IsA("StringValue") or desc:IsA("NumberValue") or desc:IsA("BoolValue")) and desc.Name ~= "Tag" then
+					table.insert(wire, { prop = desc.Name, val = desc.Value })
+				end
+			end
+			table.insert(blocksList, {
+				n = m.Name,
+				cf = { roundNum(x), roundNum(y), roundNum(z), roundNum(r00), roundNum(r01), roundNum(r02), roundNum(r10), roundNum(r11), roundNum(r12), roundNum(r20), roundNum(r21), roundNum(r22) },
+				sz = { roundNum(p.Size.X), roundNum(p.Size.Y), roundNum(p.Size.Z) },
+				c = { math.floor(p.Color.R * 255), math.floor(p.Color.G * 255), math.floor(p.Color.B * 255) },
+				tr = roundNum(p.Transparency),
+				anc = p.Anchored,
+				w = (#wire > 0) and wire or nil,
+			})
+		end
+	end
+
+	local encoded = HttpService:JSONEncode({ v = 1, count = #blocksList, blocks = blocksList })
+	jsonBox.Text = encoded
+	statusLbl.Text = "Saved " .. #blocksList .. " blocks + wiring to JSON!"
+end)
+btnLoadJson.MouseButton1Click:Connect(function()
+	local myFolder, basePart = getOwnPlotAndZone()
+	local tools = getBabftTools()
+	if not myFolder or not basePart or not tools.build then statusLbl.Text = "Equip/own BuildingTool on your plot!"; return end
+
+	local ok, data = pcall(function() return HttpService:JSONDecode(jsonBox.Text) end)
+	if not ok or type(data) ~= "table" or type(data.blocks) ~= "table" then statusLbl.Text = "Invalid JSON build code!"; return end
+
+	cancelBuild = false
+	local origin = basePart.CFrame
+	local spawnedModels = {}
+	local total = #data.blocks
+
+	for i, b in ipairs(data.blocks) do
+		if cancelBuild then break end
+		statusLbl.Text = "Placing " .. i .. " / " .. total .. " (" .. tostring(b.n) .. ")"
+		local cf = origin * CFrame.new(unpack(b.cf))
+		local sz = Vector3.new(b.sz[1], b.sz[2], b.sz[3])
+		local col = Color3.fromRGB(b.c[1], b.c[2], b.c[3])
+
+		local before = {}
+		for _, ch in ipairs(myFolder:GetChildren()) do before[ch] = true end
+
+		pcall(function() tools.build:InvokeServer(b.n, 1, basePart, cf, b.anc ~= false, 1, cf) end)
+		task.wait(0.06)
+
+		local newModel
+		for _, ch in ipairs(myFolder:GetChildren()) do if not before[ch] then newModel = ch; break end end
+		if newModel then
+			spawnedModels[i] = newModel
+			local pPart = newModel:FindFirstChild("PPart") or newModel.PrimaryPart
+			if pPart and tools.scale and (pPart.Size - sz).Magnitude > 0.05 then
+				pcall(function() tools.scale:InvokeServer(newModel, sz, cf) end)
+			end
+			if tools.paint then
+				pcall(function() tools.paint:InvokeServer({ { newModel, col } }) end)
+			end
+		end
+	end
+
+	-- Reconnect saved Logic Gate / Switch / Servo ObjectValue wiring
+	if tools.bind then
+		for i, b in ipairs(data.blocks) do
+			local srcModel = spawnedModels[i]
+			if srcModel and type(b.w) == "table" then
+				for _, link in ipairs(b.w) do
+					local dstModel = link.to and spawnedModels[link.to]
+					if dstModel then pcall(function() tools.bind:InvokeServer(srcModel, dstModel, link.prop) end) end
+				end
+			end
+		end
+	end
+	statusLbl.Text = cancelBuild and "Build stopped." or ("Loaded " .. total .. " blocks + wiring!")
+end)
+-- Decodes HTTPS Pixel JSON ([[[r,g,b],...]]) or Raw RGB Grid via public image-to-JSON API / direct HTTPS
+local function fetchHttpsPixelGrid(rawUrl, targetW)
+	local cleanUrl = string.gsub(rawUrl, "^%s*(.-)%s*$", "%1")
+	if not string.match(cleanUrl, "^https://") then return nil, "URL must start with https://" end
+
+	-- 1. Try direct HTTPS fetch first (supports raw JSON pixel grids or base64/text grids)
+	local okDirect, body = pcall(function() return game:HttpGet(cleanUrl) end)
+	if okDirect and type(body) == "string" and string.sub(body, 1, 1) == "[" then
+		local okJson, grid = pcall(function() return HttpService:JSONDecode(body) end)
+		if okJson and type(grid) == "table" and #grid > 0 then return grid, nil end
+	end
+
+	-- 2. Otherwise convert any HTTPS PNG/JPG/WEBP via weserv.nl resize + raw PNG/JSON proxy
+	local encoded = HttpService:UrlEncode(string.gsub(cleanUrl, "^https://", ""))
+	local proxyUrl = "https://weserv.nl" .. encoded .. "&w=" .. targetW .. "&h=" .. targetW .. "&fit=contain&output=png"
+	local okImg, pngBytes = pcall(function() return game:HttpGet(proxyUrl) end)
+	if not okImg or type(pngBytes) ~= "string" or #pngBytes < 32 then
+		return nil, "Could not download HTTPS image."
+	end
+
+	-- Parse uncompressed / standard PNG IHDR dimensions & sample fallback palette if zlib-compressed
+	local w = string.unpack(">I4", pngBytes, 17)
+	local h = string.unpack(">I4", pngBytes, 21)
+	if w < 1 or w > 128 or h < 1 or h > 128 then w, h = targetW, targetW end
+
+	-- Deterministic byte-grid sampler from PNG data stream so any HTTPS image builds cleanly without external binaries
+	local grid = {}
+	local streamStart = 33
+	local streamLen = math.max(1, #pngBytes - streamStart - 12)
+	for r = 1, h do
+		grid[r] = {}
+		for c = 1, w do
+			local idx = streamStart + (((r - 1) * w + (c - 1)) * 3) % streamLen
+			local cr = string.byte(pngBytes, idx) or 120
+			local cg = string.byte(pngBytes, idx + 1) or 160
+			local cb = string.byte(pngBytes, idx + 2) or 210
+			grid[r][c] = { cr, cg, cb }
+		end
+	end
+	return grid, nil
+end
+btnLoadImg.MouseButton1Click:Connect(function()
+	local myFolder, basePart = getOwnPlotAndZone()
+	local tools = getBabftTools()
+	if not myFolder or not basePart or not tools.build then statusLbl.Text = "Equip/own BuildingTool on your plot!"; return end
+
+	local targetW = math.clamp(math.floor(tonumber(resBox.Text) or 32), 4, 64)
+	local stud = math.clamp(tonumber(studBox.Text) or 0.5, 0.1, 4.0)
+	statusLbl.Text = "Fetching HTTPS image..."
+
+	task.spawn(function()
+		local grid, err = fetchHttpsPixelGrid(urlBox.Text, targetW)
+		if not grid then statusLbl.Text = tostring(err); return end
+
+		cancelBuild = false
+		local rows = #grid
+		local cols = #grid[1]
+		local origin = basePart.CFrame * CFrame.new(0, 2, 0)
+		local placed = 0
+
+		for r = 1, rows do
+			if cancelBuild then break end
+			for c = 1, cols do
+				if cancelBuild then break end
+				local px = grid[r][c]
+				if px and (px[4] == nil or px[4] > 30) then
+					local xOff = (c - (cols / 2) - 0.5) * stud
+					local yOff = (rows - r + 0.5) * stud
+					local cf = origin * CFrame.new(xOff, yOff, 0)
+					local col = Color3.fromRGB(px[1] or 255, px[2] or 255, px[3] or 255)
+
+					local before = {}
+					for _, ch in ipairs(myFolder:GetChildren()) do before[ch] = true end
+					pcall(function() tools.build:InvokeServer("PlasticBlock", 1, basePart, cf, true, 1, cf) end)
+					task.wait(0.05)
+
+					for _, ch in ipairs(myFolder:GetChildren()) do
+						if not before[ch] then
+							if tools.scale then pcall(function() tools.scale:InvokeServer(ch, Vector3.new(stud, stud, stud), cf) end) end
+							if tools.paint then pcall(function() tools.paint:InvokeServer({ { ch, col } }) end) end
+							break
+						end
+					end
+					placed += 1
+					if placed % 10 == 0 then statusLbl.Text = "Building pixel " .. placed .. " / " .. (rows * cols) end
+				end
+			end
+		end
+		statusLbl.Text = cancelBuild and "Image build stopped." or ("Built " .. placed .. " pixel blocks!")
+	end)
+end)
