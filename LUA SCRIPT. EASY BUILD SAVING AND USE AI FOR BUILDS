@@ -40,19 +40,35 @@ local function makeBtn(parent, txt, size, pos, col, ts)
 	return b
 end
 local function getOwnPlotAndZone()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
 	local teamName = player.Team and player.Team.Name or ""
-	local zone = workspace:FindFirstChild(teamName .. "Zone")
+	local capTeam = string.upper(string.sub(teamName, 1, 1)) .. string.sub(teamName, 2)
+
+	local zone = workspace:FindFirstChild(teamName .. "Zone") or workspace:FindFirstChild(capTeam .. "Zone")
 	if not zone then
+		local bestDist = math.huge
 		for _, obj in ipairs(workspace:GetChildren()) do
-			if string.find(obj.Name, "Zone") and obj:FindFirstChild("BuildingArea") then
-				local ownerVal = obj:FindFirstChild("Owner") or obj:FindFirstChild("Player")
-				if ownerVal and tostring(ownerVal.Value) == player.Name then zone = obj; break end
+			if string.find(string.lower(obj.Name), "zone") then
+				local area = obj:FindFirstChild("BuildingArea") or obj:FindFirstChildWhichIsA("BasePart")
+				local owner = obj:FindFirstChild("Owner") or obj:FindFirstChild("Player")
+				if owner and (owner.Value == player or tostring(owner.Value) == player.Name) then zone = obj; break end
+				if area and root then
+					local d = (area.Position - root.Position).Magnitude
+					if d < bestDist then bestDist = d; zone = obj end
+				end
 			end
 		end
 	end
-	local blocksRoot = workspace:FindFirstChild("Blocks")
-	local myFolder = blocksRoot and blocksRoot:FindFirstChild(player.Name)
+
 	local basePart = zone and (zone:FindFirstChild("BuildingArea") or zone:FindFirstChildWhichIsA("BasePart"))
+	if not basePart and root then basePart = root end
+
+	local blocksRoot = workspace:FindFirstChild("Blocks")
+	local myFolder = (blocksRoot and blocksRoot:FindFirstChild(player.Name)) or workspace:FindFirstChild(player.Name)
+	if not myFolder and blocksRoot then
+		myFolder = Instance.new("Folder"); myFolder.Name = player.Name; myFolder.Parent = blocksRoot
+	end
 	return myFolder, basePart
 end
 
@@ -60,7 +76,7 @@ local function getBabftTools()
 	local bp = player:FindFirstChild("Backpack")
 	local char = player.Character
 	local function findTool(name)
-		return (char and char:FindFirstChild(name)) or (bp and bp:FindFirstChild(name))
+		return (bp and bp:FindFirstChild(name)) or (char and char:FindFirstChild(name))
 	end
 	local bTool = findTool("BuildingTool")
 	local sTool = findTool("ScalingTool")
