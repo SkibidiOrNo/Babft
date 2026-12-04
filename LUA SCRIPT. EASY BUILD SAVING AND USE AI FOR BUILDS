@@ -39,35 +39,22 @@ local function makeBtn(parent, txt, size, pos, col, ts)
 	return b
 end
 local function getOwnPlotAndZone()
-	local char = player.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
 	local teamName = player.Team and player.Team.Name or ""
 	local capTeam = string.upper(string.sub(teamName, 1, 1)) .. string.sub(teamName, 2)
-
 	local zone = workspace:FindFirstChild(teamName .. "Zone") or workspace:FindFirstChild(capTeam .. "Zone")
+
 	if not zone then
-		local bestDist = math.huge
 		for _, obj in ipairs(workspace:GetChildren()) do
-			if string.find(string.lower(obj.Name), "zone") then
-				local area = obj:FindFirstChild("BuildingArea") or obj:FindFirstChildWhichIsA("BasePart")
+			if string.find(string.lower(obj.Name), "zone") and obj:FindFirstChild("BuildingArea") then
 				local owner = obj:FindFirstChild("Owner") or obj:FindFirstChild("Player")
 				if owner and (owner.Value == player or tostring(owner.Value) == player.Name) then zone = obj; break end
-				if area and root then
-					local d = (area.Position - root.Position).Magnitude
-					if d < bestDist then bestDist = d; zone = obj end
-				end
 			end
 		end
 	end
 
-	local basePart = zone and (zone:FindFirstChild("BuildingArea") or zone:FindFirstChildWhichIsA("BasePart"))
-	if not basePart and root then basePart = root end
-
+	local basePart = zone and zone:FindFirstChild("BuildingArea")
 	local blocksRoot = workspace:FindFirstChild("Blocks")
 	local myFolder = (blocksRoot and blocksRoot:FindFirstChild(player.Name)) or workspace:FindFirstChild(player.Name)
-	if not myFolder and blocksRoot then
-		myFolder = Instance.new("Folder"); myFolder.Name = player.Name; myFolder.Parent = blocksRoot
-	end
 	return myFolder, basePart
 end
 
@@ -147,13 +134,13 @@ local btnStop = makeBtn(mainFrame, "Stop Current Build", UDim2.new(1, -20, 0, 32
 local cancelBuild = false
 btnStop.MouseButton1Click:Connect(function() cancelBuild = true; statusLbl.Text = "Stopped." end)
 btnCopyJson.MouseButton1Click:Connect(function()
-	if setclipboard and #jsonBox.Text > 0 then setclipboard(jsonBox.Text); statusLbl.Text = "Copied JSON to clipboard!" end
+	if typeof(setclipboard) == "function" and #jsonBox.Text > 0 then setclipboard(jsonBox.Text); statusLbl.Text = "Copied JSON to clipboard!" end
 end)
 local function roundNum(n) return math.floor(n * 1000 + 0.5) / 1000 end
 
 btnSaveJson.MouseButton1Click:Connect(function()
 	local myFolder, basePart = getOwnPlotAndZone()
-	if not myFolder or not basePart then statusLbl.Text = "Error: Your plot was not found!"; return end
+	if not myFolder or not basePart then statusLbl.Text = "Error: Your plot BuildingArea was not found!"; return end
 
 	local originInv = basePart.CFrame:Inverse()
 	local blocksList, modelIdxMap, count = {}, {}, 0
@@ -219,7 +206,9 @@ btnLoadJson.MouseButton1Click:Connect(function()
 		local before = {}
 		for _, ch in ipairs(myFolder:GetChildren()) do before[ch] = true end
 
-		pcall(function() tools.build:InvokeServer(b.n, ownedCount, basePart, cf, b.anc ~= false, CFrame.new(0, 0, 0)) end)
+		pcall(function()
+			tools.build:InvokeServer(b.n, ownedCount, basePart, cf, b.anc ~= false, 1, cf)
+		end)
 		task.wait(0.08)
 
 		local newModel
@@ -317,7 +306,9 @@ btnLoadImg.MouseButton1Click:Connect(function()
 
 					local before = {}
 					for _, ch in ipairs(myFolder:GetChildren()) do before[ch] = true end
-					pcall(function() tools.build:InvokeServer("PlasticBlock", ownedPlastic, basePart, cf, true, CFrame.new(0, 0, 0)) end)
+					pcall(function()
+						tools.build:InvokeServer("PlasticBlock", ownedPlastic, basePart, cf, true, 1, cf)
+					end)
 					task.wait(0.06)
 
 					for _, ch in ipairs(myFolder:GetChildren()) do
