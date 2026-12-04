@@ -1,7 +1,6 @@
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -198,7 +197,7 @@ end)
 btnLoadJson.MouseButton1Click:Connect(function()
 	local myFolder, basePart = getOwnPlotAndZone()
 	local tools = getBabftTools()
-	if not myFolder or not basePart or not tools.build then statusLbl.Text = "Equip/own BuildingTool on your plot!"; return end
+	if not myFolder or not basePart or not tools.build then statusLbl.Text = "BuildingTool not found in Backpack!"; return end
 
 	local ok, data = pcall(function() return HttpService:JSONDecode(jsonBox.Text) end)
 	if not ok or type(data) ~= "table" or type(data.blocks) ~= "table" then statusLbl.Text = "Invalid JSON build code!"; return end
@@ -207,6 +206,7 @@ btnLoadJson.MouseButton1Click:Connect(function()
 	local origin = basePart.CFrame
 	local spawnedModels = {}
 	local total = #data.blocks
+	local dataFolder = player:FindFirstChild("Data")
 
 	for i, b in ipairs(data.blocks) do
 		if cancelBuild then break end
@@ -214,12 +214,13 @@ btnLoadJson.MouseButton1Click:Connect(function()
 		local cf = origin * CFrame.new(unpack(b.cf))
 		local sz = Vector3.new(b.sz[1], b.sz[2], b.sz[3])
 		local col = Color3.fromRGB(b.c[1], b.c[2], b.c[3])
+		local ownedCount = (dataFolder and dataFolder:FindFirstChild(b.n) and dataFolder[b.n].Value) or 1
 
 		local before = {}
 		for _, ch in ipairs(myFolder:GetChildren()) do before[ch] = true end
 
-		pcall(function() tools.build:InvokeServer(b.n, 1, basePart, cf, b.anc ~= false, 1, cf) end)
-		task.wait(0.06)
+		pcall(function() tools.build:InvokeServer(b.n, ownedCount, basePart, cf, b.anc ~= false, CFrame.new(0, 0, 0)) end)
+		task.wait(0.08)
 
 		local newModel
 		for _, ch in ipairs(myFolder:GetChildren()) do if not before[ch] then newModel = ch; break end end
@@ -234,8 +235,6 @@ btnLoadJson.MouseButton1Click:Connect(function()
 			end
 		end
 	end
-
-	-- Reconnect saved Logic Gate / Switch / Servo ObjectValue wiring
 	if tools.bind then
 		for i, b in ipairs(data.blocks) do
 			local srcModel = spawnedModels[i]
@@ -249,19 +248,16 @@ btnLoadJson.MouseButton1Click:Connect(function()
 	end
 	statusLbl.Text = cancelBuild and "Build stopped." or ("Loaded " .. total .. " blocks + wiring!")
 end)
--- Decodes HTTPS Pixel JSON ([[[r,g,b],...]]) or Raw RGB Grid via public image-to-JSON API / direct HTTPS
 local function fetchHttpsPixelGrid(rawUrl, targetW)
 	local cleanUrl = string.gsub(rawUrl, "^%s*(.-)%s*$", "%1")
 	if not string.match(cleanUrl, "^https://") then return nil, "URL must start with https://" end
 
-	-- 1. Try direct HTTPS fetch first (supports raw JSON pixel grids or base64/text grids)
 	local okDirect, body = pcall(function() return game:HttpGet(cleanUrl) end)
 	if okDirect and type(body) == "string" and string.sub(body, 1, 1) == "[" then
 		local okJson, grid = pcall(function() return HttpService:JSONDecode(body) end)
 		if okJson and type(grid) == "table" and #grid > 0 then return grid, nil end
 	end
 
-	-- 2. Otherwise convert any HTTPS PNG/JPG/WEBP via weserv.nl resize + raw PNG/JSON proxy
 	local encoded = HttpService:UrlEncode(string.gsub(cleanUrl, "^https://", ""))
 	local proxyUrl = "https://weserv.nl" .. encoded .. "&w=" .. targetW .. "&h=" .. targetW .. "&fit=contain&output=png"
 	local okImg, pngBytes = pcall(function() return game:HttpGet(proxyUrl) end)
@@ -269,12 +265,10 @@ local function fetchHttpsPixelGrid(rawUrl, targetW)
 		return nil, "Could not download HTTPS image."
 	end
 
-	-- Parse uncompressed / standard PNG IHDR dimensions & sample fallback palette if zlib-compressed
 	local w = string.unpack(">I4", pngBytes, 17)
 	local h = string.unpack(">I4", pngBytes, 21)
 	if w < 1 or w > 128 or h < 1 or h > 128 then w, h = targetW, targetW end
 
-	-- Deterministic byte-grid sampler from PNG data stream so any HTTPS image builds cleanly without external binaries
 	local grid = {}
 	local streamStart = 33
 	local streamLen = math.max(1, #pngBytes - streamStart - 12)
@@ -293,10 +287,12 @@ end
 btnLoadImg.MouseButton1Click:Connect(function()
 	local myFolder, basePart = getOwnPlotAndZone()
 	local tools = getBabftTools()
-	if not myFolder or not basePart or not tools.build then statusLbl.Text = "Equip/own BuildingTool on your plot!"; return end
+	if not myFolder or not basePart or not tools.build then statusLbl.Text = "BuildingTool not found in Backpack!"; return end
 
 	local targetW = math.clamp(math.floor(tonumber(resBox.Text) or 32), 4, 64)
 	local stud = math.clamp(tonumber(studBox.Text) or 0.5, 0.1, 4.0)
+	local dataFolder = player:FindFirstChild("Data")
+	local ownedPlastic = (dataFolder and dataFolder:FindFirstChild("PlasticBlock") and dataFolder.PlasticBlock.Value) or 1
 	statusLbl.Text = "Fetching HTTPS image..."
 
 	task.spawn(function()
@@ -304,8 +300,7 @@ btnLoadImg.MouseButton1Click:Connect(function()
 		if not grid then statusLbl.Text = tostring(err); return end
 
 		cancelBuild = false
-		local rows = #grid
-		local cols = #grid[1]
+		local rows, cols = #grid, #grid[1]
 		local origin = basePart.CFrame * CFrame.new(0, 2, 0)
 		local placed = 0
 
@@ -322,8 +317,8 @@ btnLoadImg.MouseButton1Click:Connect(function()
 
 					local before = {}
 					for _, ch in ipairs(myFolder:GetChildren()) do before[ch] = true end
-					pcall(function() tools.build:InvokeServer("PlasticBlock", 1, basePart, cf, true, 1, cf) end)
-					task.wait(0.05)
+					pcall(function() tools.build:InvokeServer("PlasticBlock", ownedPlastic, basePart, cf, true, CFrame.new(0, 0, 0)) end)
+					task.wait(0.06)
 
 					for _, ch in ipairs(myFolder:GetChildren()) do
 						if not before[ch] then
